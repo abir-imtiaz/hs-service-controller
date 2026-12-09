@@ -1,0 +1,938 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>dockerswitch</title>
+  <style>
+    :root {
+      --bg: #0b0d12;
+      --surface: #131720;
+      --surface-hover: #181d28;
+      --border: #232938;
+      --text: #e8ecf4;
+      --muted: #8b95a7;
+      --accent: #3b82f6;
+      --accent-hover: #2563eb;
+      --green: #22c55e;
+      --green-bg: rgba(34, 197, 94, 0.12);
+      --gray-bg: rgba(139, 149, 167, 0.12);
+      --danger: #ef4444;
+      --danger-bg: rgba(239, 68, 68, 0.12);
+      --radius: 14px;
+      --shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Helvetica, Arial, sans-serif;
+      -webkit-font-smoothing: antialiased;
+      min-height: 100vh;
+    }
+
+    .container {
+      max-width: 960px;
+      margin: 0 auto;
+      padding: 28px 20px 60px;
+    }
+
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      margin-bottom: 28px;
+      padding-bottom: 18px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .brand-mark {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, #2563eb, #06b6d4);
+      display: grid;
+      place-items: center;
+      font-weight: 700;
+      font-size: 15px;
+      color: #fff;
+      letter-spacing: -0.02em;
+      box-shadow: 0 4px 14px rgba(37, 99, 235, 0.35);
+    }
+
+    .brand h1 {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 650;
+      letter-spacing: -0.02em;
+    }
+
+    .brand-sub {
+      font-size: 12px;
+      color: var(--muted);
+      margin-top: 2px;
+    }
+
+    .header-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    button {
+      font: inherit;
+      cursor: pointer;
+      border: 1px solid transparent;
+      border-radius: 10px;
+      transition: background 0.15s ease, border-color 0.15s ease, opacity 0.15s ease, transform 0.08s ease;
+    }
+
+    button:active {
+      transform: scale(0.98);
+    }
+
+    button:disabled {
+      opacity: 0.55;
+      cursor: not-allowed;
+      transform: none;
+    }
+
+    .btn-secondary {
+      background: var(--surface);
+      color: var(--text);
+      border-color: var(--border);
+      padding: 8px 13px;
+      font-size: 13px;
+      font-weight: 500;
+    }
+
+    .btn-secondary:hover:not(:disabled) {
+      background: var(--surface-hover);
+      border-color: #323b50;
+    }
+
+    .btn-primary {
+      background: var(--accent);
+      color: #fff;
+      padding: 8px 15px;
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      background: var(--accent-hover);
+    }
+
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+      gap: 16px;
+    }
+
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      transition: border-color 0.15s ease, background 0.15s ease;
+    }
+
+    .card:hover {
+      border-color: #2f374b;
+    }
+
+    .card-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .app-identity {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 0;
+    }
+
+    .logo-wrap {
+      width: 44px;
+      height: 44px;
+      border-radius: 11px;
+      background: #1b2130;
+      border: 1px solid var(--border);
+      display: grid;
+      place-items: center;
+      overflow: hidden;
+      flex-shrink: 0;
+      font-weight: 700;
+      font-size: 15px;
+      color: #cbd5e1;
+      letter-spacing: 0.02em;
+    }
+
+    .logo-wrap img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .app-meta {
+      min-width: 0;
+    }
+
+    .app-name {
+      font-size: 15px;
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .app-container {
+      margin-top: 2px;
+      font-size: 12px;
+      color: var(--muted);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .card-controls {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .status-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: 550;
+      background: var(--gray-bg);
+      color: var(--muted);
+    }
+
+    .status-badge.running {
+      background: var(--green-bg);
+      color: #4ade80;
+    }
+
+    .status-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: currentColor;
+    }
+
+    .right-actions {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    /* Minimal toggle switch */
+    .switch {
+      position: relative;
+      width: 48px;
+      height: 27px;
+      border-radius: 999px;
+      background: #272e3f;
+      border: 1px solid #353e54;
+      padding: 0;
+      flex-shrink: 0;
+      transition: background 0.2s ease, border-color 0.2s ease;
+    }
+
+    .switch[aria-checked="true"] {
+      background: #16a34a;
+      border-color: #22c55e;
+    }
+
+    .switch::after {
+      content: "";
+      position: absolute;
+      top: 2px;
+      left: 2px;
+      width: 21px;
+      height: 21px;
+      border-radius: 50%;
+      background: #fff;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
+      transition: transform 0.2s ease;
+    }
+
+    .switch[aria-checked="true"]::after {
+      transform: translateX(21px);
+    }
+
+    .switch.busy {
+      opacity: 0.6;
+      cursor: wait;
+    }
+
+    .btn-delete {
+      background: transparent;
+      color: var(--muted);
+      border: 1px solid transparent;
+      padding: 5px 8px;
+      font-size: 12px;
+      border-radius: 8px;
+    }
+
+    .btn-delete:hover:not(:disabled) {
+      color: #fca5a5;
+      background: var(--danger-bg);
+      border-color: rgba(239, 68, 68, 0.28);
+    }
+
+    .btn-delete.confirming {
+      color: #fecaca;
+      background: rgba(239, 68, 68, 0.22);
+      border-color: rgba(239, 68, 68, 0.45);
+      font-weight: 600;
+    }
+
+    .feedback {
+      font-size: 12px;
+      line-height: 1.4;
+      padding: 8px 10px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: #0e1118;
+      color: var(--muted);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      white-space: pre-wrap;
+      word-break: break-word;
+      max-height: 92px;
+      overflow-y: auto;
+    }
+
+    .feedback.error {
+      border-color: rgba(239, 68, 68, 0.35);
+      background: rgba(239, 68, 68, 0.08);
+      color: #fca5a5;
+    }
+
+    .empty-state {
+      border: 1px dashed var(--border);
+      border-radius: var(--radius);
+      padding: 48px 20px;
+      text-align: center;
+      color: var(--muted);
+    }
+
+    .empty-state h2 {
+      margin: 0 0 8px;
+      color: var(--text);
+      font-size: 16px;
+      font-weight: 600;
+    }
+
+    .empty-state p {
+      margin: 0 0 18px;
+      font-size: 14px;
+    }
+
+    .toast {
+      position: fixed;
+      bottom: 20px;
+      right: 20px;
+      background: #171c28;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 14px;
+      font-size: 13px;
+      box-shadow: var(--shadow);
+      z-index: 60;
+      max-width: 360px;
+      display: none;
+    }
+
+    .toast.show {
+      display: block;
+    }
+
+    .toast.error {
+      border-color: rgba(239, 68, 68, 0.45);
+      color: #fecaca;
+    }
+
+    /* Modal */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(5, 7, 11, 0.72);
+      backdrop-filter: blur(4px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+      z-index: 50;
+    }
+
+    .modal-backdrop.open {
+      display: flex;
+    }
+
+    .modal {
+      width: 100%;
+      max-width: 520px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      box-shadow: var(--shadow);
+      overflow: hidden;
+    }
+
+    .modal-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 16px 20px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .modal-header h2 {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 600;
+    }
+
+    .modal-close {
+      background: transparent;
+      color: var(--muted);
+      font-size: 18px;
+      padding: 4px 8px;
+      border-radius: 8px;
+    }
+
+    .modal-close:hover {
+      color: var(--text);
+      background: var(--surface-hover);
+    }
+
+    .modal-body {
+      padding: 18px 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      max-height: 75vh;
+      overflow-y: auto;
+    }
+
+    .field {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .field label {
+      font-size: 13px;
+      font-weight: 550;
+      color: var(--text);
+    }
+
+    .field .hint {
+      font-size: 11.5px;
+      color: var(--muted);
+      line-height: 1.4;
+    }
+
+    .field input[type="text"],
+    .field textarea {
+      width: 100%;
+      background: #0d1017;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      color: var(--text);
+      padding: 9px 11px;
+      font: inherit;
+      font-size: 13.5px;
+      outline: none;
+      transition: border-color 0.15s ease;
+    }
+
+    .field textarea {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 12.5px;
+      min-height: 68px;
+      resize: vertical;
+    }
+
+    .field input:focus,
+    .field textarea:focus {
+      border-color: var(--accent);
+    }
+
+    .file-row {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .file-preview {
+      width: 40px;
+      height: 40px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: #0d1017;
+      display: grid;
+      place-items: center;
+      overflow: hidden;
+      flex-shrink: 0;
+      font-size: 11px;
+      color: var(--muted);
+    }
+
+    .file-preview img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+    }
+
+    .field input[type="file"] {
+      font-size: 12.5px;
+      color: var(--muted);
+      max-width: 100%;
+    }
+
+    .form-error {
+      display: none;
+      padding: 9px 11px;
+      border-radius: 10px;
+      background: var(--danger-bg);
+      border: 1px solid rgba(239, 68, 68, 0.35);
+      color: #fca5a5;
+      font-size: 12.5px;
+    }
+
+    .form-error.show {
+      display: block;
+    }
+
+    .modal-footer {
+      display: flex;
+      justify-content: flex-end;
+      gap: 10px;
+      padding: 14px 20px;
+      border-top: 1px solid var(--border);
+      background: #10141d;
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div class="brand">
+        <div class="brand-mark">DS</div>
+        <div>
+          <h1>dockerswitch</h1>
+          <div class="brand-sub" id="summaryText">Loading apps...</div>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button type="button" class="btn-secondary" id="refreshBtn">Refresh</button>
+        <button type="button" class="btn-primary" id="openModalBtn">+ Add App</button>
+      </div>
+    </header>
+
+    <main id="appContainer"></main>
+  </div>
+
+  <div class="modal-backdrop" id="modalBackdrop" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div class="modal">
+      <div class="modal-header">
+        <h2 id="modalTitle">Add App</h2>
+        <button type="button" class="modal-close" id="closeModalBtn" aria-label="Close">&times;</button>
+      </div>
+      <form id="addAppForm">
+        <div class="modal-body">
+          <div class="form-error" id="formError"></div>
+
+          <div class="field">
+            <label for="appName">Name</label>
+            <input id="appName" name="name" type="text" placeholder="Jellyfin" required />
+          </div>
+
+          <div class="field">
+            <label for="containerName">Container Name <span class="hint">(optional)</span></label>
+            <input id="containerName" name="container_name" type="text" placeholder="jellyfin" />
+            <div class="hint">Used with <code>docker inspect</code> to detect live running status.</div>
+          </div>
+
+          <div class="field">
+            <label for="startCmd">Start Command</label>
+            <textarea id="startCmd" name="start_cmd" placeholder="docker compose -f /srv/jellyfin/docker-compose.yml up -d" required></textarea>
+            <div class="hint">Enter space-separated args, one arg per line, or a JSON array like <code>["docker","start","jellyfin"]</code>.</div>
+          </div>
+
+          <div class="field">
+            <label for="stopCmd">Stop Command</label>
+            <textarea id="stopCmd" name="stop_cmd" placeholder="docker compose -f /srv/jellyfin/docker-compose.yml stop" required></textarea>
+          </div>
+
+          <div class="field">
+            <label for="logoFile">Logo <span class="hint">(optional)</span></label>
+            <div class="file-row">
+              <div class="file-preview" id="logoPreview">IMG</div>
+              <input id="logoFile" name="logo" type="file" accept=".png,.jpg,.jpeg,.webp,.gif,.svg,.ico,image/*" />
+            </div>
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn-secondary" id="cancelModalBtn">Cancel</button>
+          <button type="submit" class="btn-primary" id="saveAppBtn">Save App</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    (function () {
+      const appContainer = document.getElementById("appContainer");
+      const summaryText = document.getElementById("summaryText");
+      const refreshBtn = document.getElementById("refreshBtn");
+      const openModalBtn = document.getElementById("openModalBtn");
+      const closeModalBtn = document.getElementById("closeModalBtn");
+      const cancelModalBtn = document.getElementById("cancelModalBtn");
+      const modalBackdrop = document.getElementById("modalBackdrop");
+      const addAppForm = document.getElementById("addAppForm");
+      const formError = document.getElementById("formError");
+      const saveAppBtn = document.getElementById("saveAppBtn");
+      const logoFileInput = document.getElementById("logoFile");
+      const logoPreview = document.getElementById("logoPreview");
+      const toastEl = document.getElementById("toast");
+
+      let apps = [];
+      let busyIds = new Set();
+      let confirmDeleteId = null;
+      let confirmTimer = null;
+      let toastTimer = null;
+
+      function showToast(msg, isError) {
+        toastEl.textContent = msg;
+        toastEl.className = "toast show" + (isError ? " error" : "");
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => {
+          toastEl.className = "toast";
+        }, 3500);
+      }
+
+      function initials(name) {
+        const parts = String(name || "").trim().split(/\s+/).filter(Boolean);
+        if (parts.length === 0) return "?";
+        if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+        return (parts[0][0] + parts[1][0]).toUpperCase();
+      }
+
+      function escapeHtml(str) {
+        return String(str)
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;")
+          .replace(/'/g, "&#39;");
+      }
+
+      function updateSummary() {
+        const total = apps.length;
+        const running = apps.filter((a) => a.running).length;
+        summaryText.textContent = total === 0
+          ? "No apps configured"
+          : `${running} of ${total} running`;
+      }
+
+      function render() {
+        updateSummary();
+
+        if (apps.length === 0) {
+          appContainer.innerHTML = `
+            <div class="empty-state">
+              <h2>No services configured yet</h2>
+              <p>Add a Docker container or Compose service to start toggling it from here.</p>
+              <button type="button" class="btn-primary" id="emptyAddBtn">+ Add App</button>
+            </div>
+          `;
+          const emptyAdd = document.getElementById("emptyAddBtn");
+          if (emptyAdd) emptyAdd.addEventListener("click", openModal);
+          return;
+        }
+
+        const grid = document.createElement("div");
+        grid.className = "grid";
+
+        for (const app of apps) {
+          const isBusy = busyIds.has(app.id);
+          const isConfirming = confirmDeleteId === app.id;
+
+          const card = document.createElement("article");
+          card.className = "card";
+
+          const logoHtml = app.logo
+            ? `<img src="/logos/${encodeURIComponent(app.logo)}" alt="${escapeHtml(app.name)}" data-fallback="${escapeHtml(initials(app.name))}" />`
+            : `<span>${escapeHtml(initials(app.name))}</span>`;
+
+          const containerLine = app.container_name
+            ? `<div class="app-container">${escapeHtml(app.container_name)}</div>`
+            : `<div class="app-container">manual command</div>`;
+
+          let feedbackHtml = "";
+          if (app.last_error) {
+            feedbackHtml = `<div class="feedback error">${escapeHtml(app.last_error)}</div>`;
+          } else if (app.last_output) {
+            feedbackHtml = `<div class="feedback">${escapeHtml(app.last_output)}</div>`;
+          }
+
+          card.innerHTML = `
+            <div class="card-top">
+              <div class="app-identity">
+                <div class="logo-wrap">${logoHtml}</div>
+                <div class="app-meta">
+                  <div class="app-name" title="${escapeHtml(app.name)}">${escapeHtml(app.name)}</div>
+                  ${containerLine}
+                </div>
+              </div>
+              <button
+                type="button"
+                class="btn-delete ${isConfirming ? "confirming" : ""}"
+                data-action="delete"
+                data-id="${escapeHtml(app.id)}"
+                ${isBusy ? "disabled" : ""}
+              >${isConfirming ? "Confirm?" : "Delete"}</button>
+            </div>
+            <div class="card-controls">
+              <span class="status-badge ${app.running ? "running" : ""}">
+                <span class="status-dot"></span>
+                ${isBusy ? "Working..." : (app.running ? "Running" : "Stopped")}
+              </span>
+              <div class="right-actions">
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked="${app.running ? "true" : "false"}"
+                  aria-label="Toggle ${escapeHtml(app.name)}"
+                  class="switch ${isBusy ? "busy" : ""}"
+                  data-action="toggle"
+                  data-id="${escapeHtml(app.id)}"
+                  ${isBusy ? "disabled" : ""}
+                ></button>
+              </div>
+            </div>
+            ${feedbackHtml}
+          `;
+
+          const img = card.querySelector("img[data-fallback]");
+          if (img) {
+            img.addEventListener("error", () => {
+              const fb = img.getAttribute("data-fallback") || "?";
+              const parent = img.parentElement;
+              if (parent) parent.textContent = fb;
+            });
+          }
+
+          grid.appendChild(card);
+        }
+
+        appContainer.innerHTML = "";
+        appContainer.appendChild(grid);
+      }
+
+      async function fetchApps(silent) {
+        if (!silent) refreshBtn.disabled = true;
+        try {
+          const res = await fetch("/api/apps", { cache: "no-store" });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const data = await res.json();
+          apps = Array.isArray(data) ? data : [];
+          render();
+        } catch (err) {
+          if (!silent) showToast(`Failed to load apps: ${err.message}`, true);
+        } finally {
+          if (!silent) refreshBtn.disabled = false;
+        }
+      }
+
+      async function toggleApp(id) {
+        if (busyIds.has(id)) return;
+        busyIds.add(id);
+        render();
+
+        try {
+          const res = await fetch(`/api/apps/${encodeURIComponent(id)}/toggle`, {
+            method: "POST"
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            if (data.app) {
+              apps = apps.map((a) => (a.id === id ? data.app : a));
+            }
+            showToast(data.error || `Toggle failed (HTTP ${res.status})`, true);
+          } else {
+            if (data.app) {
+              apps = apps.map((a) => (a.id === id ? data.app : a));
+            }
+            showToast(`${data.app ? data.app.name : id} ${data.action || "updated"}`, false);
+          }
+        } catch (err) {
+          showToast(`Toggle request failed: ${err.message}`, true);
+        } finally {
+          busyIds.delete(id);
+          render();
+        }
+      }
+
+      async function deleteApp(id) {
+        if (confirmDeleteId !== id) {
+          confirmDeleteId = id;
+          clearTimeout(confirmTimer);
+          confirmTimer = setTimeout(() => {
+            confirmDeleteId = null;
+            render();
+          }, 3000);
+          render();
+          return;
+        }
+
+        confirmDeleteId = null;
+        clearTimeout(confirmTimer);
+        busyIds.add(id);
+        render();
+
+        try {
+          const res = await fetch(`/api/apps/${encodeURIComponent(id)}`, {
+            method: "DELETE"
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            throw new Error(data.error || `HTTP ${res.status}`);
+          }
+          apps = apps.filter((a) => a.id !== id);
+          showToast("App removed", false);
+        } catch (err) {
+          showToast(`Delete failed: ${err.message}`, true);
+        } finally {
+          busyIds.delete(id);
+          render();
+        }
+      }
+
+      appContainer.addEventListener("click", (e) => {
+        const btn = e.target.closest("button[data-action]");
+        if (!btn) return;
+        const id = btn.getAttribute("data-id");
+        const action = btn.getAttribute("data-action");
+        if (!id) return;
+        if (action === "toggle") toggleApp(id);
+        if (action === "delete") deleteApp(id);
+      });
+
+      function openModal() {
+        formError.textContent = "";
+        formError.className = "form-error";
+        addAppForm.reset();
+        logoPreview.textContent = "IMG";
+        modalBackdrop.classList.add("open");
+        document.getElementById("appName").focus();
+      }
+
+      function closeModal() {
+        modalBackdrop.classList.remove("open");
+      }
+
+      openModalBtn.addEventListener("click", openModal);
+      closeModalBtn.addEventListener("click", closeModal);
+      cancelModalBtn.addEventListener("click", closeModal);
+      modalBackdrop.addEventListener("click", (e) => {
+        if (e.target === modalBackdrop) closeModal();
+      });
+      document.addEventListener("keydown", (e) => {
+        if (e.key === "Escape" && modalBackdrop.classList.contains("open")) {
+          closeModal();
+        }
+      });
+
+      logoFileInput.addEventListener("change", () => {
+        const file = logoFileInput.files && logoFileInput.files[0];
+        if (!file) {
+          logoPreview.textContent = "IMG";
+          return;
+        }
+        const reader = new FileReader();
+        reader.onload = () => {
+          logoPreview.innerHTML = `<img src="${reader.result}" alt="Preview" />`;
+        };
+        reader.readAsDataURL(file);
+      });
+
+      addAppForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        formError.className = "form-error";
+        formError.textContent = "";
+        saveAppBtn.disabled = true;
+
+        try {
+          const fd = new FormData(addAppForm);
+          const res = await fetch("/api/apps", {
+            method: "POST",
+            body: fd
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            throw new Error(data.error || `HTTP ${res.status}`);
+          }
+          apps.push(data);
+          closeModal();
+          render();
+          showToast(`Added ${data.name}`, false);
+        } catch (err) {
+          formError.textContent = err.message;
+          formError.className = "form-error show";
+        } finally {
+          saveAppBtn.disabled = false;
+        }
+      });
+
+      refreshBtn.addEventListener("click", () => fetchApps(false));
+
+      setInterval(() => {
+        if (
+          document.visibilityState === "visible" &&
+          !modalBackdrop.classList.contains("open") &&
+          busyIds.size === 0
+        ) {
+          fetchApps(true);
+        }
+      }, 10000);
+
+      fetchApps(false);
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,268 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"reflect"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+type mockRunner struct {
+	mu          sync.Mutex
+	running     map[string]bool
+	executed    [][]string
+	failNext    error
+	delay       time.Duration
+	activeCalls int32
+	maxParallel int32
+}
+
+func newMockRunner() *mockRunner {
+	return &mockRunner{
+		running: make(map[string]bool),
+	}
+}
+
+func (m *mockRunner) IsRunning(_ context.Context, containerName string) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.running[containerName], nil
+}
+
+func (m *mockRunner) RunCommand(_ context.Context, cmd []string) (string, error) {
+	cur := atomic.AddInt32(&m.activeCalls, 1)
+	for {
+		prev := atomic.LoadInt32(&m.maxParallel)
+		if cur <= prev || atomic.CompareAndSwapInt32(&m.maxParallel, prev, cur) {
+			break
+		}
+	}
+	defer atomic.AddInt32(&m.activeCalls, -1)
+
+	if m.delay > 0 {
+		time.Sleep(m.delay)
+	}
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+
+	cp := append([]string(nil), cmd...)
+	m.executed = append(m.executed, cp)
+
+	if m.failNext != nil {
+		err := m.failNext
+		m.failNext = nil
+		return "boom", err
+	}
+
+	// Simulate docker compose / docker start & stop transitions for container "jellyfin".
+	if len(cmd) > 0 {
+		last := cmd[len(cmd)-1]
+		switch last {
+		case "-d", "start":
+			m.running["jellyfin"] = true
+		case "stop":
+			m.running["jellyfin"] = false
+		}
+	}
+	return "ok", nil
+}
+
+func TestParseCommandInput(t *testing.T) {
+	cases := []struct {
+		name    string
+		in      string
+		want    []string
+		wantErr bool
+	}{
+		{
+			name: "json array",
+			in:   `["docker", "compose", "-f", "/srv/jellyfin/docker-compose.yml", "up", "-d"]`,
+			want: []string{"docker", "compose", "-f", "/srv/jellyfin/docker-compose.yml", "up", "-d"},
+		},
+		{
+			name: "multiline",
+			in:   "docker\ncompose\n-f\n/srv/my app/docker-compose.yml\nup\n-d\n",
+			want: []string{"docker", "compose", "-f", "/srv/my app/docker-compose.yml", "up", "-d"},
+		},
+		{
+			name: "quoted single line",
+			in:   `docker compose -f "/srv/my app/docker-compose.yml" up -d`,
+			want: []string{"docker", "compose", "-f", "/srv/my app/docker-compose.yml", "up", "-d"},
+		},
+		{
+			name:    "unclosed quote",
+			in:      `docker compose -f "/srv/unclosed up`,
+			wantErr: true,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := parseCommandInput(tc.in)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("expected error, got %v", got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("got %#v, want %#v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestHTTPEndpointsAndToggleSerialization(t *testing.T) {
+	store, err := NewStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewStore failed: %v", err)
+	}
+	runner := newMockRunner()
+	runner.delay = 25 * time.Millisecond
+	mgr := NewManager(store, runner)
+	srv := NewServer(store, mgr)
+	ts := httptest.NewServer(srv.Routes())
+	defer ts.Close()
+
+	// 1. GET / serves embedded UI.
+	resp, err := http.Get(ts.URL + "/")
+	if err != nil {
+		t.Fatalf("GET / failed: %v", err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || !bytes.Contains(body, []byte("dockerswitch")) {
+		t.Fatalf("unexpected GET / response: status=%d", resp.StatusCode)
+	}
+
+	// 2. POST /api/apps via multipart form with logo.
+	var formBuf bytes.Buffer
+	mw := multipart.NewWriter(&formBuf)
+	_ = mw.WriteField("name", "Jellyfin")
+	_ = mw.WriteField("container_name", "jellyfin")
+	_ = mw.WriteField("start_cmd", "docker compose -f /srv/jellyfin/docker-compose.yml up -d")
+	_ = mw.WriteField("stop_cmd", "docker compose -f /srv/jellyfin/docker-compose.yml stop")
+	fw, err := mw.CreateFormFile("logo", "jellyfin.png")
+	if err != nil {
+		t.Fatalf("CreateFormFile failed: %v", err)
+	}
+	_, _ = fw.Write([]byte("pngdata"))
+	_ = mw.Close()
+
+	resp, err = http.Post(ts.URL+"/api/apps", mw.FormDataContentType(), &formBuf)
+	if err != nil {
+		t.Fatalf("POST /api/apps failed: %v", err)
+	}
+	var created AppStatus
+	_ = json.NewDecoder(resp.Body).Decode(&created)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("expected 201 Created, got %d", resp.StatusCode)
+	}
+	if created.ID != "jellyfin" || created.Logo != "jellyfin.png" {
+		t.Fatalf("unexpected created app: %+v", created)
+	}
+
+	// 3. GET /logos/{filename} serves uploaded logo, and rejects traversal.
+	resp, err = http.Get(ts.URL + "/logos/jellyfin.png")
+	if err != nil {
+		t.Fatalf("GET /logos/jellyfin.png failed: %v", err)
+	}
+	logoBody, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || string(logoBody) != "pngdata" {
+		t.Fatalf("unexpected logo response: status=%d body=%q", resp.StatusCode, string(logoBody))
+	}
+
+	resp, err = http.Get(ts.URL + "/logos/..%2Fapps.json")
+	if err != nil {
+		t.Fatalf("GET traversal check failed: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("expected 404 for traversal attempt, got %d", resp.StatusCode)
+	}
+
+	// 4. Concurrent POST /api/apps/{id}/toggle calls must serialize via per-app mutex.
+	var wg sync.WaitGroup
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			r, err := http.Post(ts.URL+"/api/apps/jellyfin/toggle", "application/json", nil)
+			if err != nil {
+				t.Errorf("toggle request failed: %v", err)
+				return
+			}
+			r.Body.Close()
+			if r.StatusCode != http.StatusOK {
+				t.Errorf("expected 200 from toggle, got %d", r.StatusCode)
+			}
+		}()
+	}
+	wg.Wait()
+
+	if maxP := atomic.LoadInt32(&runner.maxParallel); maxP != 1 {
+		t.Fatalf("expected max parallel command executions for same app to be 1, got %d", maxP)
+	}
+
+	// After 2 toggles from stopped -> started -> stopped, running should be false.
+	resp, err = http.Get(ts.URL + "/api/apps")
+	if err != nil {
+		t.Fatalf("GET /api/apps failed: %v", err)
+	}
+	var listed []AppStatus
+	_ = json.NewDecoder(resp.Body).Decode(&listed)
+	resp.Body.Close()
+	if len(listed) != 1 || listed[0].Running {
+		t.Fatalf("expected 1 stopped app after 2 toggles, got %+v", listed)
+	}
+
+	// 5. Failed command returns 500 with error details.
+	runner.mu.Lock()
+	runner.failNext = errors.New("exit status 1")
+	runner.mu.Unlock()
+	resp, err = http.Post(ts.URL+"/api/apps/jellyfin/toggle", "application/json", nil)
+	if err != nil {
+		t.Fatalf("failed toggle request error: %v", err)
+	}
+	var errRes ToggleResult
+	_ = json.NewDecoder(resp.Body).Decode(&errRes)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusInternalServerError || errRes.Error == "" {
+		t.Fatalf("expected 500 with error message, got status=%d res=%+v", resp.StatusCode, errRes)
+	}
+
+	// 6. DELETE /api/apps/{id} removes app and logo.
+	req, _ := http.NewRequest(http.MethodDelete, ts.URL+"/api/apps/jellyfin", nil)
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("DELETE failed: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 from DELETE, got %d", resp.StatusCode)
+	}
+
+	resp, err = http.Get(ts.URL + "/logos/jellyfin.png")
+	if err != nil {
+		t.Fatalf("GET deleted logo failed: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("expected 404 for deleted app logo, got %d", resp.StatusCode)
+	}
+}

@@ -1,0 +1,22 @@
+[Unit]
+Description=dockerswitch - Lightweight Docker container toggle UI
+After=network-online.target docker.service
+Wants=network-online.target docker.service
+
+[Service]
+Type=simple
+# Replace with a non-root user that belongs to the `docker` group (e.g. `sudo usermod -aG docker $USER`)
+User=abir
+Group=docker
+Environment=ADDR=0.0.0.0:9090
+Environment=DATA_DIR=/var/lib/dockerswitch
+ExecStart=/usr/local/bin/dockerswitch --addr=${ADDR} --data-dir=${DATA_DIR}
+Restart=always
+RestartSec=3
+
+# Basic hardening
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target
