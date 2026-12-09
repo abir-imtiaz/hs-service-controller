@@ -8,16 +8,51 @@ A lightweight, zero-dependency Go web application using only the Go standard lib
 - **Single binary**: embeds `ui/index.html` directly inside the compiled binary.
 - **Safe command execution**: executes `start_cmd`, `stop_cmd`, and `status_cmd` directly via `os/exec.CommandContext` (never via `sh -c`), with per-app mutex serialization to prevent toggle races.
 - **Atomic local storage**: stores configuration in `apps.json` using `sync.RWMutex` and temp-file + `fsync` + atomic rename, and stores logos locally in `logos/`.
-- **Live status detection**: checks `status_cmd` (if set, e.g. `systemctl is-active --quiet <unit>`, exit `0` = running) or falls back to `docker inspect -f '{{.State.Running}}' <container_name>` when `container_name` is configured.
+- **Live status detection**: checks `status_cmd` (if set, exit `0` = running) or falls back to `docker inspect -f '{{.State.Running}}' <container_name>` when `container_name` is configured.
+
+## Configuration
+
+1. Copy `.env.example` to `.env` (already gitignored) and set your server user, host IP, and runtime settings:
+
+   ```bash
+   cp .env.example .env
+   ```
+
+   `.env` is read automatically by the `Makefile` (`install`, `deploy`, `deploy-service`, `build-linux`, `run`).
+
+2. Runtime flags / environment variables accepted by the `appswitch` binary itself:
+
+| Flag | Env Var | Default | Description |
+| --- | --- | --- | --- |
+| `--addr` | `ADDR` | `0.0.0.0:9090` | HTTP listen address |
+| `--data-dir` | `DATA_DIR` | `~/.local/share/appswitch` (`/var/lib/appswitch` when running as root) | Directory storing `apps.json` and `logos/` |
 
 ## Build & Test
+
+Using the included `Makefile`:
+
+```bash
+make test          # runs go vet and go test -race -v ./...
+make build         # builds ./appswitch for the current OS/arch
+make build-linux   # builds static Linux binary (GOARCH=amd64 by default; override with GOARCH=arm64)
+make run           # runs locally on 0.0.0.0:9090
+```
+
+Or directly with Go:
 
 ```bash
 go test -v ./...
 go build -trimpath -ldflags="-s -w" -o appswitch .
 ```
 
-Run locally:
+To build a static binary on your local machine for an Ubuntu server (e.g., Ubuntu Server 26.04) with zero `glibc` dependency:
+
+```bash
+# Use GOARCH=amd64 for x86_64 or GOARCH=arm64 for ARM servers (check `uname -m` on server)
+CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o appswitch .
+```
+
+Run locally for testing:
 
 ```bash
 ./appswitch --addr 0.0.0.0:9090 --data-dir ~/.local/share/appswitch
@@ -25,56 +60,135 @@ Run locally:
 
 ## Install as a `systemd` Service (Run on Boot)
 
-1. Install the binary and create the persistent data directory owned by your service user (replace `abir` if using another user):
+If you cloned the repo on the server, copy `.env.example` to `.env` (or rely on `$USER` defaults) and run:
 
 ```bash
-sudo install -m 0755 appswitch /usr/local/bin/appswitch
-sudo mkdir -p /var/lib/appswitch
-sudo chown -R abir:docker /var/lib/appswitch
+cp .env.example .env   # set SERVICE_USER, DATA_DIR, ADDR
+sudo usermod -aG docker $USER
+make install
 ```
 
-2. Ensure the service user has Docker permissions (if managing Docker containers):
+`make install` automatically substitutes `SERVICE_USER`, `SERVICE_GROUP`, `ADDR`, and `DATA_DIR` from `.env` into `/etc/systemd/system/appswitch.service`.
 
-```bash
-sudo usermod -aG docker abir
-```
+Or step-by-step manually:
 
-3. Install and enable the unit file (verify `User=` in `appswitch.service` matches your user):
+1. Copy the repository (or just the compiled `appswitch` binary and `appswitch.service`) to the server, then install the binary and create the persistent data directory (replace `youruser` with your server user):
 
-```bash
-sudo cp appswitch.service /etc/systemd/system/appswitch.service
-sudo systemctl daemon-reload
-sudo systemctl enable --now appswitch
-sudo systemctl status appswitch
-```
+   ```bash
+   sudo install -m 0755 appswitch /usr/local/bin/appswitch
+   sudo mkdir -p /var/lib/appswitch
+   sudo chown -R youruser:docker /var/lib/appswitch
+   ```
 
-4. View logs:
+2. Ensure the service user belongs to the `docker` group (if managing Docker containers):
 
-```bash
-journalctl -u appswitch -f
-```
+   ```bash
+   sudo usermod -aG docker youruser
+   ```
 
-## Managing Non-Docker / `systemd` Services
+3. Set `User=` in `appswitch.service` to match your server user, then install and enable the unit on boot:
 
-You can manage `systemd` units (or any CLI service) using `status_cmd`, `start_cmd`, and `stop_cmd`:
+   ```bash
+   sudo cp appswitch.service /etc/systemd/system/appswitch.service
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now appswitch
+   sudo systemctl status appswitch
+   ```
+
+4. View live logs:
+
+   ```bash
+   journalctl -u appswitch -f
+   ```
+
+## Quick Updates
+
+Because persistent data lives in `/var/lib/appswitch`, updating the app only requires replacing the binary (using `install` to avoid `Text file busy` on a running executable) and restarting the service:
+
+- **Using `make` (reads `HOST` and settings from `.env`):**
+  - On the server (pulls latest git commit, rebuilds, installs, restarts):
+    ```bash
+    make update
+    ```
+  - From your dev machine (cross-compiles locally, `scp`s binary, installs & restarts on `HOST` from `.env`):
+    ```bash
+    make deploy
+    ```
+  - If `appswitch.service` or `.env` service settings changed:
+    ```bash
+    make deploy-service
+    ```
+
+- **Directly on the server (manual commands):**
+
+  ```bash
+  git pull && \
+  go build -trimpath -ldflags="-s -w" -o appswitch . && \
+  sudo install -m 0755 appswitch /usr/local/bin/appswitch && \
+  sudo systemctl restart appswitch
+  ```
+
+- **From your dev machine (manual commands):**
+
+  ```bash
+  CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="-s -w" -o /tmp/appswitch . && \
+  scp /tmp/appswitch youruser@<server-ip>:/tmp/appswitch && \
+  ssh -t youruser@<server-ip> 'sudo install -m 0755 /tmp/appswitch /usr/local/bin/appswitch && rm -f /tmp/appswitch && sudo systemctl restart appswitch'
+  ```
+
+- If `appswitch.service` itself changed, also reload systemd:
+
+  ```bash
+  sudo cp appswitch.service /etc/systemd/system/appswitch.service && \
+  sudo systemctl daemon-reload && \
+  sudo systemctl restart appswitch
+  ```
+
+## Configuring Apps in the UI
+
+Commands are executed directly without a shell (`sh -c`), so `cd` cannot be used inside commands. Pass full paths (such as `docker compose -f /full/path/...`) instead.
+
+### Docker Compose Example (e.g., Jellyfin)
+
+Instead of `cd /path/to/jellyfin && docker compose up -d`, use `-f` with the full path to your compose file:
+
+- **Name:** `Jellyfin`
+- **Container Name:** `jellyfin` *(must match `docker ps` `NAMES` column)*
+- **Status Command:** *(leave empty)*
+- **Start Command:**
+  ```text
+  docker compose -f /path/to/jellyfin/docker-compose.yml up -d
+  ```
+- **Stop Command:**
+  ```text
+  docker compose -f /path/to/jellyfin/docker-compose.yml down
+  ```
+  *(Use `stop` instead of `down` if you prefer to keep the stopped container around.)*
+
+### Non-Docker / `systemd` Examples
+
+`appswitch` determines live state from `status_cmd` using exit codes: exit `0` = running (unless output is literally `false`, `inactive`, `dead`, or `stopped`), non-zero = stopped.
 
 - **User-level `systemd` unit** (`systemctl --user`):
-  - Status Command: `systemctl --user is-active --quiet myservice`
-  - Start Command: `systemctl --user start myservice`
-  - Stop Command: `systemctl --user stop myservice`
+  - **Status Command:** `systemctl --user is-active --quiet myservice`
+  - **Start Command:** `systemctl --user start myservice`
+  - **Stop Command:** `systemctl --user stop myservice`
+
 - **System-level `systemd` unit** (using `sudo` with narrow `sudoers` rules):
-  - Status Command: `systemctl is-active --quiet myservice` (usually works without `sudo`)
-  - Start Command: `sudo systemctl start myservice`
-  - Stop Command: `sudo systemctl stop myservice`
-  - Add a scoped rule with `sudo visudo -f /etc/sudoers.d/appswitch`:
+  - **Status Command:** `systemctl is-active --quiet myservice`
+  - **Start Command:** `sudo systemctl start myservice`
+  - **Stop Command:** `sudo systemctl stop myservice`
+  - Add a scoped rule via `sudo visudo -f /etc/sudoers.d/appswitch`:
     ```text
-    abir ALL=(root) NOPASSWD: /usr/bin/systemctl start myservice, /usr/bin/systemctl stop myservice
+    youruser ALL=(root) NOPASSWD: /usr/bin/systemctl start myservice, /usr/bin/systemctl stop myservice
     ```
-    *(Make sure `NoNewPrivileges=true` remains commented out in `appswitch.service` if using `sudo`.)*
+    *(Keep `NoNewPrivileges=true` commented out in `appswitch.service` when commands use `sudo`.)*
 
 ## Firewall (`ufw`) for LAN and Tailscale
 
-Allow port `9090/tcp` only from your local subnet and Tailscale interface (`tailscale0`):
+Tailscale routes traffic over the `tailscale0` interface, **not** around `ufw`. Unlike bridged Docker containers (`-p 8096:8096`), which insert `iptables` rules that bypass `ufw`, `appswitch` runs directly on the Ubuntu host on port `9090` and is strictly filtered by `ufw`.
+
+Allow port `9090/tcp` from your LAN subnet and Tailscale interface:
 
 ```bash
 # Local LAN subnet (adjust if your LAN CIDR differs)
@@ -86,6 +200,17 @@ sudo ufw allow in on tailscale0 to any port 9090 proto tcp
 sudo ufw status verbose
 ```
 
+*(Alternatively, if you trust all devices on your Tailnet and want Tailscale to reach every host port without per-port rules, you can use `sudo ufw allow in on tailscale0`.)*
+
 Once running, access the UI at:
-- LAN: `http://192.168.0.117:9090`
+- LAN: `http://<server-lan-ip>:9090`
 - Tailscale: `http://<tailscale-ip-or-magicdns>:9090`
+
+## HTTP API
+
+- `GET /` — Embedded single-page toggle UI
+- `GET /logos/{filename}` — Serves locally stored logos from `logos/`
+- `GET /api/apps` — Lists configured apps with live `running` status and last output/error
+- `POST /api/apps` — Adds an app (`multipart/form-data` with optional `logo` file, or `application/json`)
+- `DELETE /api/apps/{id}` — Deletes an app and cleans up its logo if no longer referenced
+- `POST /api/apps/{id}/toggle` — Starts or stops the app depending on its current live status

@@ -5,8 +5,8 @@ Wants=network-online.target docker.service
 
 [Service]
 Type=simple
-# Replace with a non-root user that belongs to the `docker` group (e.g. `sudo usermod -aG docker $USER`)
-User=abir
+# Replace with a non-root user that belongs to the `docker` group (or set SERVICE_USER in .env and run `make install`)
+User=youruser
 Group=docker
 Environment=ADDR=0.0.0.0:9090
 Environment=DATA_DIR=/var/lib/appswitch
