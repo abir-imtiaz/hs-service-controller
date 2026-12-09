@@ -38,6 +38,16 @@ func (m *mockRunner) IsRunning(_ context.Context, containerName string) (bool, e
 	return m.running[containerName], nil
 }
 
+func (m *mockRunner) CheckStatusCmd(_ context.Context, cmd []string) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(cmd) > 0 {
+		key := cmd[len(cmd)-1]
+		return m.running[key], nil
+	}
+	return false, nil
+}
+
 func (m *mockRunner) RunCommand(_ context.Context, cmd []string) (string, error) {
 	cur := atomic.AddInt32(&m.activeCalls, 1)
 	for {
@@ -64,14 +74,18 @@ func (m *mockRunner) RunCommand(_ context.Context, cmd []string) (string, error)
 		return "boom", err
 	}
 
-	// Simulate docker compose / docker start & stop transitions for container "jellyfin".
+	// Simulate docker compose / docker / systemctl transitions by service/container key.
 	if len(cmd) > 0 {
 		last := cmd[len(cmd)-1]
-		switch last {
-		case "-d", "start":
+		switch {
+		case last == "-d":
 			m.running["jellyfin"] = true
-		case "stop":
+		case last == "stop":
 			m.running["jellyfin"] = false
+		case len(cmd) >= 2 && cmd[len(cmd)-2] == "start":
+			m.running[last] = true
+		case len(cmd) >= 2 && cmd[len(cmd)-2] == "stop":
+			m.running[last] = false
 		}
 	}
 	return "ok", nil
@@ -144,7 +158,7 @@ func TestHTTPEndpointsAndToggleSerialization(t *testing.T) {
 	}
 	body, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK || !bytes.Contains(body, []byte("dockerswitch")) {
+	if resp.StatusCode != http.StatusOK || !bytes.Contains(body, []byte("appswitch")) {
 		t.Fatalf("unexpected GET / response: status=%d", resp.StatusCode)
 	}
 
@@ -264,5 +278,74 @@ func TestHTTPEndpointsAndToggleSerialization(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("expected 404 for deleted app logo, got %d", resp.StatusCode)
+	}
+}
+
+func TestSystemdStatusCmdAPIAndExecRunner(t *testing.T) {
+	store, err := NewStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewStore failed: %v", err)
+	}
+	runner := newMockRunner()
+	mgr := NewManager(store, runner)
+	srv := NewServer(store, mgr)
+	ts := httptest.NewServer(srv.Routes())
+	defer ts.Close()
+
+	// Create a systemd-backed service via JSON POST /api/apps.
+	payload := `{"name":"Caddy","status_cmd":["systemctl","is-active","--quiet","caddy"],"start_cmd":["sudo","systemctl","start","caddy"],"stop_cmd":["sudo","systemctl","stop","caddy"]}`
+	resp, err := http.Post(ts.URL+"/api/apps", "application/json", bytes.NewBufferString(payload))
+	if err != nil {
+		t.Fatalf("POST /api/apps failed: %v", err)
+	}
+	var created AppStatus
+	_ = json.NewDecoder(resp.Body).Decode(&created)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("expected 201 Created, got %d", resp.StatusCode)
+	}
+	if created.Running || len(created.StatusCmd) != 4 {
+		t.Fatalf("unexpected created systemd app: %+v", created)
+	}
+
+	// Toggle on -> should run start_cmd and report running=true via status_cmd.
+	resp, err = http.Post(ts.URL+"/api/apps/caddy/toggle", "application/json", nil)
+	if err != nil {
+		t.Fatalf("toggle start failed: %v", err)
+	}
+	var started ToggleResult
+	_ = json.NewDecoder(resp.Body).Decode(&started)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || !started.Running || started.Action != "started" {
+		t.Fatalf("expected started & running, got status=%d res=%+v", resp.StatusCode, started)
+	}
+
+	// Toggle off -> should run stop_cmd and report running=false via status_cmd.
+	resp, err = http.Post(ts.URL+"/api/apps/caddy/toggle", "application/json", nil)
+	if err != nil {
+		t.Fatalf("toggle stop failed: %v", err)
+	}
+	var stopped ToggleResult
+	_ = json.NewDecoder(resp.Body).Decode(&stopped)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || stopped.Running || stopped.Action != "stopped" {
+		t.Fatalf("expected stopped & not running, got status=%d res=%+v", resp.StatusCode, stopped)
+	}
+
+	// Exercise real ExecRunner.CheckStatusCmd with standard commands.
+	execRunner := NewExecRunner()
+	ctx := context.Background()
+
+	if ok, err := execRunner.CheckStatusCmd(ctx, []string{"true"}); err != nil || !ok {
+		t.Fatalf("expected true -> (true, nil), got (%v, %v)", ok, err)
+	}
+	if ok, err := execRunner.CheckStatusCmd(ctx, []string{"false"}); err != nil || ok {
+		t.Fatalf("expected false -> (false, nil), got (%v, %v)", ok, err)
+	}
+	if ok, err := execRunner.CheckStatusCmd(ctx, []string{"echo", "inactive"}); err != nil || ok {
+		t.Fatalf("expected echo inactive -> (false, nil), got (%v, %v)", ok, err)
+	}
+	if ok, err := execRunner.CheckStatusCmd(ctx, []string{"echo", "active"}); err != nil || !ok {
+		t.Fatalf("expected echo active -> (true, nil), got (%v, %v)", ok, err)
 	}
 }

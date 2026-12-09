@@ -1,5 +1,5 @@
 [Unit]
-Description=dockerswitch - Lightweight Docker container toggle UI
+Description=appswitch - Lightweight service and container toggle UI
 After=network-online.target docker.service
 Wants=network-online.target docker.service
 
@@ -9,13 +9,13 @@ Type=simple
 User=abir
 Group=docker
 Environment=ADDR=0.0.0.0:9090
-Environment=DATA_DIR=/var/lib/dockerswitch
-ExecStart=/usr/local/bin/dockerswitch --addr=${ADDR} --data-dir=${DATA_DIR}
+Environment=DATA_DIR=/var/lib/appswitch
+ExecStart=/usr/local/bin/appswitch --addr=${ADDR} --data-dir=${DATA_DIR}
 Restart=always
 RestartSec=3
 
-# Basic hardening
-NoNewPrivileges=true
+# Basic hardening (leave NoNewPrivileges commented out if start/stop commands use sudo)
+# NoNewPrivileges=true
 PrivateTmp=true
 
 [Install]

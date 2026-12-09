@@ -16,9 +16,10 @@ const (
 	maxOutputBytes        = 16 * 1024
 )
 
-// Runner abstracts Docker status checks and direct command execution.
+// Runner abstracts Docker/service status checks and direct command execution.
 type Runner interface {
 	IsRunning(ctx context.Context, containerName string) (bool, error)
+	CheckStatusCmd(ctx context.Context, cmd []string) (bool, error)
 	RunCommand(ctx context.Context, cmd []string) (string, error)
 }
 
@@ -65,6 +66,40 @@ func (r *ExecRunner) IsRunning(ctx context.Context, containerName string) (bool,
 	}
 
 	return strings.EqualFold(out, "true"), nil
+}
+
+// CheckStatusCmd executes a custom status command (e.g., `systemctl is-active --quiet <unit>`).
+// Exit code 0 indicates running unless stdout explicitly reports false/inactive/dead/stopped;
+// non-zero process exit indicates stopped.
+func (r *ExecRunner) CheckStatusCmd(ctx context.Context, cmd []string) (bool, error) {
+	if len(cmd) == 0 || strings.TrimSpace(cmd[0]) == "" {
+		return false, errors.New("status command must not be empty")
+	}
+
+	timeout := r.InspectTimeout
+	if timeout <= 0 {
+		timeout = defaultInspectTimeout
+	}
+	statusCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+
+	c := exec.CommandContext(statusCtx, cmd[0], cmd[1:]...)
+	outBytes, err := c.CombinedOutput()
+	out := strings.ToLower(strings.TrimSpace(string(outBytes)))
+	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			return false, nil
+		}
+		return false, fmt.Errorf("status command %q failed: %w", cmd[0], err)
+	}
+
+	switch out {
+	case "false", "inactive", "dead", "stopped":
+		return false, nil
+	default:
+		return true, nil
+	}
 }
 
 // RunCommand executes cmd[0] with cmd[1:] directly via os/exec (never via sh -c).
@@ -143,18 +178,13 @@ func (m *Manager) ListStatuses(ctx context.Context) []AppStatus {
 // GetStatus returns the live AppStatus for a single App.
 func (m *Manager) GetStatus(ctx context.Context, app App) AppStatus {
 	info := m.store.GetRuntimeInfo(app.ID)
-	running := info.FallbackRunning
 	lastErr := info.LastError
 
-	if app.ContainerName != "" {
-		live, err := m.runner.IsRunning(ctx, app.ContainerName)
-		if err != nil {
-			running = false
-			if lastErr == "" {
-				lastErr = err.Error()
-			}
-		} else {
-			running = live
+	running, err := m.checkLiveRunning(ctx, app, info.FallbackRunning)
+	if err != nil {
+		running = false
+		if lastErr == "" {
+			lastErr = err.Error()
 		}
 	}
 
@@ -164,6 +194,16 @@ func (m *Manager) GetStatus(ctx context.Context, app App) AppStatus {
 		LastOutput: info.LastOutput,
 		LastError:  lastErr,
 	}
+}
+
+func (m *Manager) checkLiveRunning(ctx context.Context, app App, fallback bool) (bool, error) {
+	if len(app.StatusCmd) > 0 {
+		return m.runner.CheckStatusCmd(ctx, app.StatusCmd)
+	}
+	if app.ContainerName != "" {
+		return m.runner.IsRunning(ctx, app.ContainerName)
+	}
+	return fallback, nil
 }
 
 // Toggle serializes concurrent toggle requests per app, checks live state, and executes start_cmd or stop_cmd.
@@ -181,20 +221,17 @@ func (m *Manager) Toggle(ctx context.Context, id string) (ToggleResult, error) {
 		return ToggleResult{}, ErrAppNotFound
 	}
 
-	currentRunning := m.store.GetRuntimeInfo(id).FallbackRunning
-	if app.ContainerName != "" {
-		live, err := m.runner.IsRunning(ctx, app.ContainerName)
-		if err != nil {
-			errMsg := fmt.Sprintf("status check failed: %v", err)
-			m.store.SetRuntimeInfo(id, nil, "", errMsg)
-			status := m.GetStatus(ctx, app)
-			return ToggleResult{
-				App:     status,
-				Running: status.Running,
-				Error:   errMsg,
-			}, err
-		}
-		currentRunning = live
+	info := m.store.GetRuntimeInfo(id)
+	currentRunning, err := m.checkLiveRunning(ctx, app, info.FallbackRunning)
+	if err != nil {
+		errMsg := fmt.Sprintf("status check failed: %v", err)
+		m.store.SetRuntimeInfo(id, nil, "", errMsg)
+		status := m.GetStatus(ctx, app)
+		return ToggleResult{
+			App:     status,
+			Running: status.Running,
+			Error:   errMsg,
+		}, err
 	}
 
 	var (

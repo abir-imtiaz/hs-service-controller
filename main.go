@@ -44,14 +44,14 @@ func main() {
 	defer stop()
 
 	go func() {
-		log.Printf("dockerswitch listening on http://%s (data-dir: %s)", *addr, store.dataDir)
+		log.Printf("appswitch listening on http://%s (data-dir: %s)", *addr, store.dataDir)
 		if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Fatalf("http server error: %v", err)
 		}
 	}()
 
 	<-ctx.Done()
-	log.Println("shutting down dockerswitch...")
+	log.Println("shutting down appswitch...")
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -69,11 +69,11 @@ func envOrDefault(key, fallback string) string {
 
 func resolveDefaultDataDir() string {
 	if os.Geteuid() == 0 {
-		return "/var/lib/dockerswitch"
+		return "/var/lib/appswitch"
 	}
 	home, err := os.UserHomeDir()
 	if err != nil || strings.TrimSpace(home) == "" {
-		return "/var/lib/dockerswitch"
+		return "/var/lib/appswitch"
 	}
-	return filepath.Join(home, ".local", "share", "dockerswitch")
+	return filepath.Join(home, ".local", "share", "appswitch")
 }

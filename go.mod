@@ -1,3 +1,3 @@
-module dockerswitch
+module appswitch
 
 go 1.24

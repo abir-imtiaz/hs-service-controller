@@ -33,6 +33,7 @@ type App struct {
 	ID            string   `json:"id"`
 	Name          string   `json:"name"`
 	ContainerName string   `json:"container_name,omitempty"`
+	StatusCmd     []string `json:"status_cmd,omitempty"`
 	StartCmd      []string `json:"start_cmd"`
 	StopCmd       []string `json:"stop_cmd"`
 	Logo          string   `json:"logo,omitempty"`
@@ -162,6 +163,7 @@ func (s *Store) Add(app App) (App, error) {
 	app.Name = strings.TrimSpace(app.Name)
 	app.ContainerName = strings.TrimSpace(app.ContainerName)
 	app.Logo = sanitizeLogoFilename(app.Logo)
+	app.StatusCmd = cleanCmdSlice(app.StatusCmd)
 	app.StartCmd = cleanCmdSlice(app.StartCmd)
 	app.StopCmd = cleanCmdSlice(app.StopCmd)
 
@@ -481,6 +483,9 @@ func sanitizeLogoFilename(name string) string {
 
 func cloneApp(a App) App {
 	c := a
+	if a.StatusCmd != nil {
+		c.StatusCmd = append([]string(nil), a.StatusCmd...)
+	}
 	if a.StartCmd != nil {
 		c.StartCmd = append([]string(nil), a.StartCmd...)
 	}

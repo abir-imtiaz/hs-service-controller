@@ -18,7 +18,7 @@ import (
 //go:embed ui/index.html
 var uiFS embed.FS
 
-// Server holds HTTP dependencies for dockerswitch.
+// Server holds HTTP dependencies for appswitch.
 type Server struct {
 	store   *Store
 	manager *Manager
@@ -103,6 +103,7 @@ func (s *Server) handleListApps(w http.ResponseWriter, r *http.Request) {
 type createAppJSONRequest struct {
 	Name          string   `json:"name"`
 	ContainerName string   `json:"container_name"`
+	StatusCmd     []string `json:"status_cmd"`
 	StartCmd      []string `json:"start_cmd"`
 	StopCmd       []string `json:"stop_cmd"`
 	Logo          string   `json:"logo"`
@@ -124,6 +125,11 @@ func (s *Server) handleCreateApp(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 
+		statusCmd, err := parseCommandInput(r.FormValue("status_cmd"))
+		if err != nil {
+			writeError(w, http.StatusBadRequest, fmt.Sprintf("invalid status_cmd: %v", err))
+			return
+		}
 		startCmd, err := parseCommandInput(r.FormValue("start_cmd"))
 		if err != nil {
 			writeError(w, http.StatusBadRequest, fmt.Sprintf("invalid start_cmd: %v", err))
@@ -138,6 +144,7 @@ func (s *Server) handleCreateApp(w http.ResponseWriter, r *http.Request) {
 		app = App{
 			Name:          strings.TrimSpace(r.FormValue("name")),
 			ContainerName: strings.TrimSpace(r.FormValue("container_name")),
+			StatusCmd:     cleanCmdSlice(statusCmd),
 			StartCmd:      cleanCmdSlice(startCmd),
 			StopCmd:       cleanCmdSlice(stopCmd),
 			Logo:          sanitizeLogoFilename(r.FormValue("logo")),
@@ -174,6 +181,7 @@ func (s *Server) handleCreateApp(w http.ResponseWriter, r *http.Request) {
 		app = App{
 			Name:          strings.TrimSpace(req.Name),
 			ContainerName: strings.TrimSpace(req.ContainerName),
+			StatusCmd:     cleanCmdSlice(req.StatusCmd),
 			StartCmd:      cleanCmdSlice(req.StartCmd),
 			StopCmd:       cleanCmdSlice(req.StopCmd),
 			Logo:          sanitizeLogoFilename(req.Logo),
