@@ -217,9 +217,23 @@ Once running, access the UI at:
 - LAN: `http://<server-lan-ip>:9090`
 - Tailscale: `http://<tailscale-ip-or-magicdns>:9090`
 
+## Install as a PWA (Phone / Desktop)
+
+`appswitch` embeds `/manifest.webmanifest`, `/sw.js`, and `192x192` / `512x512` PNG app icons (`icon-192.png`, `icon-512.png`).
+
+- **iOS (Safari):** Open `appswitch` in Safari, tap **Share -> Add to Home Screen**. It launches standalone with the app icon even over LAN HTTP.
+- **Android / Desktop Chrome (full standalone PWA install):** Browsers require a secure (`https://`) origin for Service Workers and the native **Install** prompt:
+  - **Over Tailscale (easiest, zero manual certs):** Enable Tailscale HTTPS on the server:
+    ```bash
+    sudo tailscale serve --bg http://127.0.0.1:9090
+    ```
+    Then open `https://<your-server>.<tailnet>.ts.net` on your phone/laptop and tap **Install** (or browser menu -> **Install app**).
+  - **Over plain LAN HTTP (`http://<server-lan-ip>:9090`):** Chrome's menu still lets you tap **Add to home screen** as a shortcut (or for full Service Worker/standalone mode on Android/Desktop Chrome over HTTP, add `http://<server-lan-ip>:9090` to `chrome://flags/#unsafely-treat-insecure-origin-as-secure`).
+
 ## HTTP API
 
 - `GET /` — Embedded single-page toggle UI
+- `GET /manifest.webmanifest`, `GET /sw.js`, `GET /icon-192.png`, `GET /icon-512.png` — Embedded PWA manifest, service worker, and app icons
 - `GET /logos/{filename}` — Serves locally stored logos from `logos/`
 - `GET /api/system` — Returns runtime capabilities (such as `power_enabled`)
 - `POST /api/system/power` — Schedules a host `shutdown` or `reboot` (`{"action": "shutdown"}` or `{"action": "reboot"}`)

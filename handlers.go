@@ -15,7 +15,7 @@ import (
 	"unicode"
 )
 
-//go:embed ui/index.html
+//go:embed ui/index.html ui/manifest.webmanifest ui/sw.js ui/icon-192.png ui/icon-512.png
 var uiFS embed.FS
 
 // Server holds HTTP dependencies for appswitch.
@@ -43,6 +43,10 @@ func (s *Server) SetPowerEnabled(enabled bool) {
 func (s *Server) Routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.handleIndex)
+	mux.HandleFunc("GET /manifest.webmanifest", s.handleManifest)
+	mux.HandleFunc("GET /sw.js", s.handleServiceWorker)
+	mux.HandleFunc("GET /icon-192.png", s.handleIcon192)
+	mux.HandleFunc("GET /icon-512.png", s.handleIcon512)
 	mux.HandleFunc("GET /logos/{filename}", s.handleGetLogo)
 	mux.HandleFunc("GET /api/system", s.handleSystemInfo)
 	mux.HandleFunc("POST /api/system/power", s.handleSystemPower)
@@ -62,13 +66,34 @@ func withSecurityHeaders(next http.Handler) http.Handler {
 }
 
 func (s *Server) handleIndex(w http.ResponseWriter, r *http.Request) {
-	data, err := uiFS.ReadFile("ui/index.html")
+	serveEmbeddedAsset(w, "ui/index.html", "text/html; charset=utf-8", "no-cache")
+}
+
+func (s *Server) handleManifest(w http.ResponseWriter, r *http.Request) {
+	serveEmbeddedAsset(w, "ui/manifest.webmanifest", "application/manifest+json; charset=utf-8", "no-cache")
+}
+
+func (s *Server) handleServiceWorker(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Service-Worker-Allowed", "/")
+	serveEmbeddedAsset(w, "ui/sw.js", "application/javascript; charset=utf-8", "no-cache")
+}
+
+func (s *Server) handleIcon192(w http.ResponseWriter, r *http.Request) {
+	serveEmbeddedAsset(w, "ui/icon-192.png", "image/png", "public, max-age=86400")
+}
+
+func (s *Server) handleIcon512(w http.ResponseWriter, r *http.Request) {
+	serveEmbeddedAsset(w, "ui/icon-512.png", "image/png", "public, max-age=86400")
+}
+
+func serveEmbeddedAsset(w http.ResponseWriter, assetPath, contentType, cacheControl string) {
+	data, err := uiFS.ReadFile(assetPath)
 	if err != nil {
-		http.Error(w, "UI asset not found", http.StatusInternalServerError)
+		http.Error(w, "asset not found", http.StatusInternalServerError)
 		return
 	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Cache-Control", cacheControl)
 	w.WriteHeader(http.StatusOK)
 	_, _ = w.Write(data)
 }

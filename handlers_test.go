@@ -443,3 +443,55 @@ func TestSystemPowerEndpoints(t *testing.T) {
 		t.Fatalf("expected 403 when power disabled, got %d", resp.StatusCode)
 	}
 }
+
+func TestPWAAssets(t *testing.T) {
+	store, err := NewStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewStore failed: %v", err)
+	}
+	srv := NewServer(store, NewManager(store, newMockRunner()))
+	ts := httptest.NewServer(srv.Routes())
+	defer ts.Close()
+
+	// Check manifest.webmanifest
+	resp, err := http.Get(ts.URL + "/manifest.webmanifest")
+	if err != nil {
+		t.Fatalf("GET /manifest.webmanifest failed: %v", err)
+	}
+	manifestBytes, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 for manifest, got %d", resp.StatusCode)
+	}
+	var manifest map[string]any
+	if err := json.Unmarshal(manifestBytes, &manifest); err != nil {
+		t.Fatalf("manifest is not valid JSON: %v", err)
+	}
+	if manifest["display"] != "standalone" {
+		t.Fatalf("expected display=standalone, got %v", manifest["display"])
+	}
+
+	// Check sw.js
+	resp, err = http.Get(ts.URL + "/sw.js")
+	if err != nil {
+		t.Fatalf("GET /sw.js failed: %v", err)
+	}
+	swBytes, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || !bytes.Contains(swBytes, []byte("appswitch-shell")) {
+		t.Fatalf("unexpected /sw.js response: status=%d", resp.StatusCode)
+	}
+
+	// Check PNG icons
+	for _, path := range []string{"/icon-192.png", "/icon-512.png"} {
+		resp, err := http.Get(ts.URL + path)
+		if err != nil {
+			t.Fatalf("GET %s failed: %v", path, err)
+		}
+		iconBytes, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK || len(iconBytes) < 100 || string(iconBytes[:4]) != "\x89PNG" {
+			t.Fatalf("unexpected %s response: status=%d len=%d", path, resp.StatusCode, len(iconBytes))
+		}
+	}
+}
