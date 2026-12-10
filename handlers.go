@@ -20,16 +20,23 @@ var uiFS embed.FS
 
 // Server holds HTTP dependencies for appswitch.
 type Server struct {
-	store   *Store
-	manager *Manager
+	store       *Store
+	manager     *Manager
+	enablePower bool
 }
 
 // NewServer constructs an HTTP Server wired to Store and Manager.
 func NewServer(store *Store, manager *Manager) *Server {
 	return &Server{
-		store:   store,
-		manager: manager,
+		store:       store,
+		manager:     manager,
+		enablePower: true,
 	}
+}
+
+// SetPowerEnabled configures whether host power actions (shutdown/reboot) are enabled.
+func (s *Server) SetPowerEnabled(enabled bool) {
+	s.enablePower = enabled
 }
 
 // Routes returns the configured HTTP handler using Go stdlib routing.
@@ -37,6 +44,8 @@ func (s *Server) Routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /{$}", s.handleIndex)
 	mux.HandleFunc("GET /logos/{filename}", s.handleGetLogo)
+	mux.HandleFunc("GET /api/system", s.handleSystemInfo)
+	mux.HandleFunc("POST /api/system/power", s.handleSystemPower)
 	mux.HandleFunc("GET /api/apps", s.handleListApps)
 	mux.HandleFunc("POST /api/apps", s.handleCreateApp)
 	mux.HandleFunc("DELETE /api/apps/{id}", s.handleDeleteApp)
@@ -263,6 +272,52 @@ func (s *Server) handleToggleApp(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleSystemInfo(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]bool{
+		"power_enabled": s.enablePower,
+	})
+}
+
+type systemPowerRequest struct {
+	Action string `json:"action"`
+}
+
+func (s *Server) handleSystemPower(w http.ResponseWriter, r *http.Request) {
+	if !s.enablePower {
+		writeError(w, http.StatusForbidden, "power actions are disabled")
+		return
+	}
+
+	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+	var req systemPowerRequest
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, fmt.Sprintf("invalid JSON body: %v", err))
+		return
+	}
+	req.Action = strings.ToLower(strings.TrimSpace(req.Action))
+
+	if err := s.manager.TriggerPower(r.Context(), req.Action); err != nil {
+		switch {
+		case errors.Is(err, ErrInvalidPowerAction):
+			writeError(w, http.StatusBadRequest, err.Error())
+		case errors.Is(err, ErrPowerPermission):
+			writeError(w, http.StatusForbidden, err.Error())
+		case errors.Is(err, ErrPowerInProgress):
+			writeError(w, http.StatusConflict, err.Error())
+		default:
+			writeError(w, http.StatusInternalServerError, err.Error())
+		}
+		return
+	}
+
+	writeJSON(w, http.StatusAccepted, map[string]string{
+		"status": "scheduled",
+		"action": req.Action,
+	})
 }
 
 func readAndValidateLogoUpload(file multipart.File, header *multipart.FileHeader) ([]byte, error) {

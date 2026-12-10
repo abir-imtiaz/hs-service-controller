@@ -17,13 +17,15 @@ import (
 )
 
 type mockRunner struct {
-	mu          sync.Mutex
-	running     map[string]bool
-	executed    [][]string
-	failNext    error
-	delay       time.Duration
-	activeCalls int32
-	maxParallel int32
+	mu           sync.Mutex
+	running      map[string]bool
+	executed     [][]string
+	powerActions []string
+	powerErr     error
+	failNext     error
+	delay        time.Duration
+	activeCalls  int32
+	maxParallel  int32
 }
 
 func newMockRunner() *mockRunner {
@@ -46,6 +48,18 @@ func (m *mockRunner) CheckStatusCmd(_ context.Context, cmd []string) (bool, erro
 		return m.running[key], nil
 	}
 	return false, nil
+}
+
+func (m *mockRunner) Power(_ context.Context, action string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.powerErr != nil {
+		err := m.powerErr
+		m.powerErr = nil
+		return err
+	}
+	m.powerActions = append(m.powerActions, action)
+	return nil
 }
 
 func (m *mockRunner) RunCommand(_ context.Context, cmd []string) (string, error) {
@@ -347,5 +361,85 @@ func TestSystemdStatusCmdAPIAndExecRunner(t *testing.T) {
 	}
 	if ok, err := execRunner.CheckStatusCmd(ctx, []string{"echo", "active"}); err != nil || !ok {
 		t.Fatalf("expected echo active -> (true, nil), got (%v, %v)", ok, err)
+	}
+}
+
+func TestSystemPowerEndpoints(t *testing.T) {
+	store, err := NewStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewStore failed: %v", err)
+	}
+	runner := newMockRunner()
+	mgr := NewManager(store, runner)
+	srv := NewServer(store, mgr)
+	ts := httptest.NewServer(srv.Routes())
+	defer ts.Close()
+
+	// 1. GET /api/system reports power_enabled=true by default.
+	resp, err := http.Get(ts.URL + "/api/system")
+	if err != nil {
+		t.Fatalf("GET /api/system failed: %v", err)
+	}
+	var sysInfo struct {
+		PowerEnabled bool `json:"power_enabled"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&sysInfo)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || !sysInfo.PowerEnabled {
+		t.Fatalf("expected power_enabled=true, got status=%d info=%+v", resp.StatusCode, sysInfo)
+	}
+
+	// 2. Invalid power action returns 400.
+	resp, err = http.Post(ts.URL+"/api/system/power", "application/json", bytes.NewBufferString(`{"action":"hibernate"}`))
+	if err != nil {
+		t.Fatalf("POST invalid power action failed: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 for invalid action, got %d", resp.StatusCode)
+	}
+
+	// 3. Permission error returns 403 and does not lock future attempts.
+	runner.mu.Lock()
+	runner.powerErr = ErrPowerPermission
+	runner.mu.Unlock()
+	resp, err = http.Post(ts.URL+"/api/system/power", "application/json", bytes.NewBufferString(`{"action":"shutdown"}`))
+	if err != nil {
+		t.Fatalf("POST permission error failed: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 for ErrPowerPermission, got %d", resp.StatusCode)
+	}
+
+	// 4. Valid shutdown returns 202 Accepted.
+	resp, err = http.Post(ts.URL+"/api/system/power", "application/json", bytes.NewBufferString(`{"action":"shutdown"}`))
+	if err != nil {
+		t.Fatalf("POST shutdown failed: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("expected 202 Accepted, got %d", resp.StatusCode)
+	}
+
+	// 5. Duplicate power request returns 409 Conflict.
+	resp, err = http.Post(ts.URL+"/api/system/power", "application/json", bytes.NewBufferString(`{"action":"reboot"}`))
+	if err != nil {
+		t.Fatalf("POST duplicate power failed: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("expected 409 Conflict, got %d", resp.StatusCode)
+	}
+
+	// 6. Disabling power actions returns 403 and power_enabled=false.
+	srv.SetPowerEnabled(false)
+	resp, err = http.Post(ts.URL+"/api/system/power", "application/json", bytes.NewBufferString(`{"action":"reboot"}`))
+	if err != nil {
+		t.Fatalf("POST disabled power failed: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 when power disabled, got %d", resp.StatusCode)
 	}
 }

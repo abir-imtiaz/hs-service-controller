@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
+	"os"
 	"os/exec"
 	"strings"
 	"sync"
@@ -13,7 +15,14 @@ import (
 const (
 	defaultInspectTimeout = 5 * time.Second
 	defaultCommandTimeout = 120 * time.Second
+	defaultPowerDelay     = 500 * time.Millisecond
 	maxOutputBytes        = 16 * 1024
+)
+
+var (
+	ErrInvalidPowerAction = errors.New("invalid power action")
+	ErrPowerPermission    = errors.New("power action not permitted without password")
+	ErrPowerInProgress    = errors.New("power action already in progress")
 )
 
 // Runner abstracts Docker/service status checks and direct command execution.
@@ -21,12 +30,14 @@ type Runner interface {
 	IsRunning(ctx context.Context, containerName string) (bool, error)
 	CheckStatusCmd(ctx context.Context, cmd []string) (bool, error)
 	RunCommand(ctx context.Context, cmd []string) (string, error)
+	Power(ctx context.Context, action string) error
 }
 
 // ExecRunner executes commands directly via os/exec without a shell.
 type ExecRunner struct {
 	InspectTimeout time.Duration
 	CommandTimeout time.Duration
+	PowerDelay     time.Duration
 }
 
 // NewExecRunner constructs an ExecRunner with sensible default timeouts.
@@ -145,8 +156,10 @@ type ToggleResult struct {
 
 // Manager coordinates Store persistence, per-app serialization, and Runner execution.
 type Manager struct {
-	store  *Store
-	runner Runner
+	store          *Store
+	runner         Runner
+	powerMu        sync.Mutex
+	powerScheduled bool
 }
 
 // NewManager creates a Manager with the provided Store and Runner.
@@ -270,4 +283,73 @@ func (m *Manager) Toggle(ctx context.Context, id string) (ToggleResult, error) {
 		Running: status.Running,
 		Output:  output,
 	}, nil
+}
+
+// TriggerPower validates and schedules a host shutdown or reboot action.
+func (m *Manager) TriggerPower(ctx context.Context, action string) error {
+	if action != "shutdown" && action != "reboot" {
+		return fmt.Errorf("%w: %q", ErrInvalidPowerAction, action)
+	}
+
+	m.powerMu.Lock()
+	if m.powerScheduled {
+		m.powerMu.Unlock()
+		return ErrPowerInProgress
+	}
+	m.powerScheduled = true
+	m.powerMu.Unlock()
+
+	if err := m.runner.Power(ctx, action); err != nil {
+		m.powerMu.Lock()
+		m.powerScheduled = false
+		m.powerMu.Unlock()
+		return err
+	}
+	return nil
+}
+
+// Power verifies permission and schedules `systemctl poweroff` or `systemctl reboot`.
+func (r *ExecRunner) Power(ctx context.Context, action string) error {
+	var verb string
+	switch action {
+	case "shutdown":
+		verb = "poweroff"
+	case "reboot":
+		verb = "reboot"
+	default:
+		return fmt.Errorf("%w: %q", ErrInvalidPowerAction, action)
+	}
+
+	var cmd []string
+	if os.Geteuid() == 0 {
+		cmd = []string{"systemctl", verb}
+	} else {
+		checkCtx, cancel := context.WithTimeout(ctx, defaultInspectTimeout)
+		defer cancel()
+		checkCmd := exec.CommandContext(checkCtx, "sudo", "-n", "-l", "systemctl", verb)
+		outBytes, err := checkCmd.CombinedOutput()
+		if err != nil {
+			detail := strings.TrimSpace(string(outBytes))
+			if detail != "" {
+				return fmt.Errorf("%w (add sudoers NOPASSWD for systemctl %s): %s", ErrPowerPermission, verb, detail)
+			}
+			return fmt.Errorf("%w (add sudoers NOPASSWD for systemctl %s)", ErrPowerPermission, verb)
+		}
+		cmd = []string{"sudo", "-n", "systemctl", verb}
+	}
+
+	delay := r.PowerDelay
+	if delay <= 0 {
+		delay = defaultPowerDelay
+	}
+
+	go func(args []string, wait time.Duration) {
+		time.Sleep(wait)
+		c := exec.Command(args[0], args[1:]...)
+		if out, err := c.CombinedOutput(); err != nil {
+			log.Printf("power action %q failed: %v (%s)", action, err, strings.TrimSpace(string(out)))
+		}
+	}(cmd, delay)
+
+	return nil
 }

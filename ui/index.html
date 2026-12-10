@@ -140,6 +140,106 @@
       background: var(--accent-hover);
     }
 
+    .btn-danger {
+      background: #dc2626;
+      color: #fff;
+      padding: 8px 15px;
+      font-size: 13px;
+      font-weight: 600;
+    }
+
+    .btn-danger:hover:not(:disabled) {
+      background: #b91c1c;
+    }
+
+    .power-menu-wrap {
+      position: relative;
+    }
+
+    .power-menu-wrap.hidden {
+      display: none;
+    }
+
+    .power-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: var(--surface);
+      color: var(--text);
+      border-color: var(--border);
+      padding: 8px 12px;
+      font-size: 13px;
+      font-weight: 500;
+    }
+
+    .power-btn:hover:not(:disabled) {
+      background: var(--surface-hover);
+      border-color: rgba(239, 68, 68, 0.4);
+      color: #fecaca;
+    }
+
+    .power-dropdown {
+      position: absolute;
+      top: calc(100% + 8px);
+      right: 0;
+      min-width: 170px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 6px;
+      box-shadow: var(--shadow);
+      display: none;
+      flex-direction: column;
+      gap: 2px;
+      z-index: 40;
+    }
+
+    .power-dropdown.open {
+      display: flex;
+    }
+
+    .power-item {
+      width: 100%;
+      text-align: left;
+      background: transparent;
+      color: var(--text);
+      padding: 8px 11px;
+      font-size: 13px;
+      font-weight: 500;
+      border-radius: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .power-item:hover {
+      background: var(--surface-hover);
+    }
+
+    .power-item.danger {
+      color: #fca5a5;
+    }
+
+    .power-item.danger:hover {
+      background: var(--danger-bg);
+      color: #fecaca;
+    }
+
+    .confirm-modal {
+      max-width: 420px;
+    }
+
+    .confirm-message {
+      margin: 0;
+      font-size: 13.5px;
+      line-height: 1.55;
+      color: var(--muted);
+    }
+
+    .confirm-message strong {
+      color: var(--text);
+    }
+
     .grid {
       display: grid;
       grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
@@ -601,6 +701,19 @@
       </div>
       <div class="header-actions">
         <button type="button" class="btn-secondary" id="refreshBtn">Refresh</button>
+        <div class="power-menu-wrap" id="powerMenuWrap">
+          <button type="button" class="power-btn" id="powerMenuBtn" aria-haspopup="menu" aria-expanded="false">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 2v10" />
+              <path d="M18.36 6.64a9 9 0 1 1-12.73 0" />
+            </svg>
+            Power
+          </button>
+          <div class="power-dropdown" id="powerDropdown" role="menu">
+            <button type="button" class="power-item" role="menuitem" data-power="reboot">Reboot Server</button>
+            <button type="button" class="power-item danger" role="menuitem" data-power="shutdown">Shut Down Now</button>
+          </div>
+        </div>
         <button type="button" class="btn-primary" id="openModalBtn">+ Add App</button>
       </div>
     </header>
@@ -669,6 +782,23 @@
     </div>
   </div>
 
+  <div class="modal-backdrop" id="confirmModalBackdrop" role="dialog" aria-modal="true" aria-labelledby="confirmTitle">
+    <div class="modal confirm-modal">
+      <div class="modal-header">
+        <h2 id="confirmTitle">Confirm Action</h2>
+        <button type="button" class="modal-close" id="closeConfirmBtn" aria-label="Close">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-error" id="confirmError"></div>
+        <p class="confirm-message" id="confirmMessage"></p>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn-secondary" id="cancelConfirmBtn">Cancel</button>
+        <button type="button" class="btn-danger" id="confirmActionBtn">Confirm</button>
+      </div>
+    </div>
+  </div>
+
   <div class="toast" id="toast"></div>
 
   <script>
@@ -685,12 +815,21 @@
       const saveAppBtn = document.getElementById("saveAppBtn");
       const logoFileInput = document.getElementById("logoFile");
       const logoPreview = document.getElementById("logoPreview");
+      const powerMenuWrap = document.getElementById("powerMenuWrap");
+      const powerMenuBtn = document.getElementById("powerMenuBtn");
+      const powerDropdown = document.getElementById("powerDropdown");
+      const confirmModalBackdrop = document.getElementById("confirmModalBackdrop");
+      const confirmTitle = document.getElementById("confirmTitle");
+      const confirmMessage = document.getElementById("confirmMessage");
+      const confirmError = document.getElementById("confirmError");
+      const closeConfirmBtn = document.getElementById("closeConfirmBtn");
+      const cancelConfirmBtn = document.getElementById("cancelConfirmBtn");
+      const confirmActionBtn = document.getElementById("confirmActionBtn");
       const toastEl = document.getElementById("toast");
 
       let apps = [];
       let busyIds = new Set();
-      let confirmDeleteId = null;
-      let confirmTimer = null;
+      let pendingConfirmAction = null;
       let toastTimer = null;
 
       function showToast(msg, isError) {
@@ -747,7 +886,6 @@
 
         for (const app of apps) {
           const isBusy = busyIds.has(app.id);
-          const isConfirming = confirmDeleteId === app.id;
 
           const card = document.createElement("article");
           card.className = "card";
@@ -782,11 +920,11 @@
               </div>
               <button
                 type="button"
-                class="btn-delete ${isConfirming ? "confirming" : ""}"
+                class="btn-delete"
                 data-action="delete"
                 data-id="${escapeHtml(app.id)}"
                 ${isBusy ? "disabled" : ""}
-              >${isConfirming ? "Confirm?" : "Delete"}</button>
+              >Delete</button>
             </div>
             <div class="card-controls">
               <span class="status-badge ${app.running ? "running" : ""}">
@@ -870,19 +1008,6 @@
       }
 
       async function deleteApp(id) {
-        if (confirmDeleteId !== id) {
-          confirmDeleteId = id;
-          clearTimeout(confirmTimer);
-          confirmTimer = setTimeout(() => {
-            confirmDeleteId = null;
-            render();
-          }, 3000);
-          render();
-          return;
-        }
-
-        confirmDeleteId = null;
-        clearTimeout(confirmTimer);
         busyIds.add(id);
         render();
 
@@ -896,12 +1021,55 @@
           }
           apps = apps.filter((a) => a.id !== id);
           showToast("App removed", false);
+          return true;
         } catch (err) {
-          showToast(`Delete failed: ${err.message}`, true);
+          throw err;
         } finally {
           busyIds.delete(id);
           render();
         }
+      }
+
+      async function triggerPower(action) {
+        const res = await fetch("/api/system/power", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          throw new Error(data.error || `HTTP ${res.status}`);
+        }
+        showToast(
+          action === "shutdown"
+            ? "Server is shutting down..."
+            : "Server is rebooting...",
+          false
+        );
+      }
+
+      function closePowerMenu() {
+        powerDropdown.classList.remove("open");
+        powerMenuBtn.setAttribute("aria-expanded", "false");
+      }
+
+      function openConfirmModal({ title, messageHtml, confirmText, btnClass, onConfirm }) {
+        confirmTitle.textContent = title;
+        confirmMessage.innerHTML = messageHtml;
+        confirmError.textContent = "";
+        confirmError.className = "form-error";
+        confirmActionBtn.textContent = confirmText || "Confirm";
+        confirmActionBtn.className = btnClass || "btn-danger";
+        confirmActionBtn.disabled = false;
+        cancelConfirmBtn.disabled = false;
+        pendingConfirmAction = onConfirm;
+        confirmModalBackdrop.classList.add("open");
+        cancelConfirmBtn.focus();
+      }
+
+      function closeConfirmModal() {
+        confirmModalBackdrop.classList.remove("open");
+        pendingConfirmAction = null;
       }
 
       appContainer.addEventListener("click", (e) => {
@@ -911,7 +1079,83 @@
         const action = btn.getAttribute("data-action");
         if (!id) return;
         if (action === "toggle") toggleApp(id);
-        if (action === "delete") deleteApp(id);
+        if (action === "delete") {
+          const app = apps.find((a) => a.id === id);
+          const displayName = app ? app.name : id;
+          openConfirmModal({
+            title: "Delete App",
+            messageHtml: `Remove <strong>${escapeHtml(displayName)}</strong> from appswitch? Any saved logo that is no longer used will also be deleted.`,
+            confirmText: "Delete",
+            btnClass: "btn-danger",
+            onConfirm: () => deleteApp(id)
+          });
+        }
+      });
+
+      powerMenuBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const nextOpen = !powerDropdown.classList.contains("open");
+        if (nextOpen) {
+          powerDropdown.classList.add("open");
+          powerMenuBtn.setAttribute("aria-expanded", "true");
+        } else {
+          closePowerMenu();
+        }
+      });
+
+      powerDropdown.addEventListener("click", (e) => {
+        const item = e.target.closest("button[data-power]");
+        if (!item) return;
+        const powerAction = item.getAttribute("data-power");
+        closePowerMenu();
+        if (powerAction === "shutdown") {
+          openConfirmModal({
+            title: "Shut Down Server",
+            messageHtml: "Power off the server now? You will need physical access or Wake-on-LAN to turn it back on.",
+            confirmText: "Shut Down Now",
+            btnClass: "btn-danger",
+            onConfirm: () => triggerPower("shutdown")
+          });
+        } else if (powerAction === "reboot") {
+          openConfirmModal({
+            title: "Reboot Server",
+            messageHtml: "Restart the server now? Running apps and <strong>appswitch</strong> will be unavailable until the server finishes booting.",
+            confirmText: "Reboot Now",
+            btnClass: "btn-primary",
+            onConfirm: () => triggerPower("reboot")
+          });
+        }
+      });
+
+      document.addEventListener("click", (e) => {
+        if (!powerMenuWrap.contains(e.target)) {
+          closePowerMenu();
+        }
+      });
+
+      closeConfirmBtn.addEventListener("click", closeConfirmModal);
+      cancelConfirmBtn.addEventListener("click", closeConfirmModal);
+      confirmModalBackdrop.addEventListener("click", (e) => {
+        if (e.target === confirmModalBackdrop && !confirmActionBtn.disabled) {
+          closeConfirmModal();
+        }
+      });
+
+      confirmActionBtn.addEventListener("click", async () => {
+        if (!pendingConfirmAction) return;
+        confirmError.textContent = "";
+        confirmError.className = "form-error";
+        confirmActionBtn.disabled = true;
+        cancelConfirmBtn.disabled = true;
+        try {
+          await pendingConfirmAction();
+          closeConfirmModal();
+        } catch (err) {
+          confirmError.textContent = err.message || "Action failed";
+          confirmError.className = "form-error show";
+          confirmActionBtn.disabled = false;
+          cancelConfirmBtn.disabled = false;
+        }
       });
 
       function openModal() {
@@ -960,8 +1204,14 @@
         }
       });
       document.addEventListener("keydown", (e) => {
-        if (e.key === "Escape" && modalBackdrop.classList.contains("open")) {
-          closeModal();
+        if (e.key === "Escape") {
+          closePowerMenu();
+          if (modalBackdrop.classList.contains("open")) {
+            closeModal();
+          }
+          if (confirmModalBackdrop.classList.contains("open") && !confirmActionBtn.disabled) {
+            closeConfirmModal();
+          }
         }
       });
 
@@ -1012,12 +1262,27 @@
         if (
           document.visibilityState === "visible" &&
           !modalBackdrop.classList.contains("open") &&
+          !confirmModalBackdrop.classList.contains("open") &&
           busyIds.size === 0
         ) {
           fetchApps(true);
         }
       }, 10000);
 
+      async function fetchSystemInfo() {
+        try {
+          const res = await fetch("/api/system", { cache: "no-store" });
+          if (!res.ok) return;
+          const info = await res.json();
+          if (info && info.power_enabled === false) {
+            powerMenuWrap.classList.add("hidden");
+          }
+        } catch (_) {
+          // keep default UI state if info check fails
+        }
+      }
+
+      fetchSystemInfo();
       fetchApps(false);
     })();
   </script>

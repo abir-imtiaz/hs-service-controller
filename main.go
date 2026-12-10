@@ -17,9 +17,11 @@ import (
 func main() {
 	defaultAddr := envOrDefault("ADDR", "0.0.0.0:9090")
 	defaultDataDir := envOrDefault("DATA_DIR", resolveDefaultDataDir())
+	defaultEnablePower := envBoolOrDefault("ENABLE_POWER", true)
 
 	addr := flag.String("addr", defaultAddr, "HTTP listen address (env: ADDR)")
 	dataDir := flag.String("data-dir", defaultDataDir, "Directory for apps.json and logos/ (env: DATA_DIR)")
+	enablePower := flag.Bool("enable-power", defaultEnablePower, "Enable shutdown/reboot power actions (env: ENABLE_POWER)")
 	flag.Parse()
 
 	store, err := NewStore(*dataDir)
@@ -30,6 +32,7 @@ func main() {
 	runner := NewExecRunner()
 	manager := NewManager(store, runner)
 	srv := NewServer(store, manager)
+	srv.SetPowerEnabled(*enablePower)
 
 	httpServer := &http.Server{
 		Addr:              *addr,
@@ -65,6 +68,18 @@ func envOrDefault(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+func envBoolOrDefault(key string, fallback bool) bool {
+	v := strings.TrimSpace(strings.ToLower(os.Getenv(key)))
+	switch v {
+	case "1", "true", "yes", "on":
+		return true
+	case "0", "false", "no", "off":
+		return false
+	default:
+		return fallback
+	}
 }
 
 func resolveDefaultDataDir() string {

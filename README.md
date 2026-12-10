@@ -26,6 +26,7 @@ A lightweight, zero-dependency Go web application using only the Go standard lib
 | --- | --- | --- | --- |
 | `--addr` | `ADDR` | `0.0.0.0:9090` | HTTP listen address |
 | `--data-dir` | `DATA_DIR` | `~/.local/share/appswitch` (`/var/lib/appswitch` when running as root) | Directory storing `apps.json` and `logos/` |
+| `--enable-power` | `ENABLE_POWER` | `true` | Enable header **Power** menu (`Shut Down Now` / `Reboot`) with confirmation |
 
 ## Build & Test
 
@@ -184,6 +185,16 @@ Instead of `cd /path/to/jellyfin && docker compose up -d`, use `-f` with the ful
     ```
     *(Keep `NoNewPrivileges=true` commented out in `appswitch.service` when commands use `sudo`.)*
 
+### Server Power Menu (Shut Down / Reboot)
+
+The header **Power** menu lets you shut down or reboot the server with a confirmation modal. When `appswitch` runs as a non-root user (such as `abir`), grant passwordless `sudo` access for `poweroff` and `reboot` via `sudo visudo -f /etc/sudoers.d/appswitch`:
+
+```text
+youruser ALL=(root) NOPASSWD: /usr/bin/systemctl poweroff, /usr/bin/systemctl reboot
+```
+
+*(To hide/disable the Power menu completely, set `ENABLE_POWER=false` or pass `--enable-power=false`.)*
+
 ## Firewall (`ufw`) for LAN and Tailscale
 
 Tailscale routes traffic over the `tailscale0` interface, **not** around `ufw`. Unlike bridged Docker containers (`-p 8096:8096`), which insert `iptables` rules that bypass `ufw`, `appswitch` runs directly on the Ubuntu host on port `9090` and is strictly filtered by `ufw`.
@@ -210,6 +221,8 @@ Once running, access the UI at:
 
 - `GET /` — Embedded single-page toggle UI
 - `GET /logos/{filename}` — Serves locally stored logos from `logos/`
+- `GET /api/system` — Returns runtime capabilities (such as `power_enabled`)
+- `POST /api/system/power` — Schedules a host `shutdown` or `reboot` (`{"action": "shutdown"}` or `{"action": "reboot"}`)
 - `GET /api/apps` — Lists configured apps with live `running` status and last output/error
 - `POST /api/apps` — Adds an app (`multipart/form-data` with optional `logo` file, or `application/json`)
 - `DELETE /api/apps/{id}` — Deletes an app and cleans up its logo if no longer referenced
