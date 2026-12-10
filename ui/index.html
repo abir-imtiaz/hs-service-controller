@@ -177,6 +177,7 @@
     .power-btn {
       display: inline-flex;
       align-items: center;
+      justify-content: center;
       gap: 6px;
       background: var(--surface);
       color: var(--text);
@@ -751,14 +752,6 @@
         </div>
       </div>
       <div class="header-actions">
-        <button type="button" class="btn-secondary" id="installAppBtn" aria-label="Install app" title="Install app" hidden>
-          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M12 3v12" />
-            <path d="m7 10 5 5 5-5" />
-            <path d="M5 20h14" />
-          </svg>
-          <span class="btn-label">Install</span>
-        </button>
         <button type="button" class="btn-secondary" id="refreshBtn" aria-label="Refresh" title="Refresh">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M21 12a9 9 0 1 1-2.64-6.36" />
@@ -876,7 +869,6 @@
     (function () {
       const appContainer = document.getElementById("appContainer");
       const summaryText = document.getElementById("summaryText");
-      const installAppBtn = document.getElementById("installAppBtn");
       const refreshBtn = document.getElementById("refreshBtn");
       const openModalBtn = document.getElementById("openModalBtn");
       const closeModalBtn = document.getElementById("closeModalBtn");
@@ -902,7 +894,6 @@
       let apps = [];
       let busyIds = new Set();
       let pendingConfirmAction = null;
-      let deferredInstallPrompt = null;
       let toastTimer = null;
 
       function showToast(msg, isError) {
@@ -1361,25 +1352,6 @@
       if ("serviceWorker" in navigator && window.isSecureContext) {
         navigator.serviceWorker.register("/sw.js").catch(() => {});
       }
-
-      window.addEventListener("beforeinstallprompt", (e) => {
-        e.preventDefault();
-        deferredInstallPrompt = e;
-        installAppBtn.hidden = false;
-      });
-
-      window.addEventListener("appinstalled", () => {
-        deferredInstallPrompt = null;
-        installAppBtn.hidden = true;
-      });
-
-      installAppBtn.addEventListener("click", async () => {
-        if (!deferredInstallPrompt) return;
-        deferredInstallPrompt.prompt();
-        await deferredInstallPrompt.userChoice.catch(() => {});
-        deferredInstallPrompt = null;
-        installAppBtn.hidden = true;
-      });
     })();
   </script>
 </body>
